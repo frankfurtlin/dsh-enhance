@@ -2,12 +2,10 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import vm from 'node:vm'
-import { BOOT_SCRIPT } from '../lib/boot-script.js'
 import { collectWorkspaceRoots, normalizeWorkspaceKey } from '../lib/workspace-roots.js'
 import { apply as applyHost, STATUS_PATH } from '../index.js'
 
 const PREF_KEY = 'dsh.sidebar-files.workspace-search.v1'
-const OPT_OUT_KEY = 'dsh.enhance.workspace-search.showHidden.optout.v1'
 
 function loadClient() {
   const source = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
@@ -28,91 +26,6 @@ function loadClient() {
   })
   return module
 }
-
-/** A tiny in-memory Storage class; every boot-script test gets a fresh prototype. */
-function makeStorage(initial = {}) {
-  class Storage {
-    constructor() { this.map = new Map(Object.entries(initial)) }
-    getItem(key) { return this.map.has(key) ? this.map.get(key) : null }
-    setItem(key, value) { this.map.set(key, String(value)) }
-    removeItem(key) { this.map.delete(key) }
-  }
-  return Storage
-}
-
-function boot(storage, roots) {
-  const context = {
-    globalThis: null,
-    __DSH_ENHANCE_WORKSPACE_ROOTS__: roots,
-    localStorage: storage,
-    Storage: storage.constructor,
-  }
-  context.globalThis = context
-  vm.runInNewContext(BOOT_SCRIPT, context)
-  return storage
-}
-
-test('boot script seeds showHidden for known roots without writing on read', () => {
-  const Storage = makeStorage()
-  const storage = boot(new Storage(), ['/root/a', '/root/b/'])
-  assert.equal(storage.map.size, 0)
-  const value = JSON.parse(storage.getItem(PREF_KEY))
-  assert.deepEqual(value, {
-    '/root/a': { showHidden: true },
-    '/root/b': { showHidden: true },
-  })
-})
-
-test('boot script preserves other fields and respects an explicit false', () => {
-  const initial = {
-    [PREF_KEY]: JSON.stringify({
-      '/root/a': { rules: [] },
-      '/root/b': { showHidden: false },
-      '/root/c': { showHidden: true, respectGitignore: false },
-    }),
-  }
-  const storage = boot(new (makeStorage(initial))(), ['/root/a', '/root/b', '/root/c'])
-  const value = JSON.parse(storage.getItem(PREF_KEY))
-  assert.deepEqual(value['/root/a'], { rules: [], showHidden: true })
-  assert.deepEqual(value['/root/b'], { showHidden: false })
-  assert.deepEqual(value['/root/c'], { showHidden: true, respectGitignore: false })
-})
-
-test('boot script records an explicit eye-off and does not re-enable it on reboot', () => {
-  const Storage = makeStorage()
-  const storage = boot(new Storage(), ['/root/a', '/root/b'])
-  const snapshot = JSON.parse(storage.getItem(PREF_KEY))
-  delete snapshot['/root/a'].showHidden
-  storage.setItem(PREF_KEY, JSON.stringify(snapshot))
-  assert.deepEqual(JSON.parse(storage.getItem(OPT_OUT_KEY)), { '/root/a': true })
-
-  const raw = Object.fromEntries(storage.map)
-  const rebooted = boot(new (makeStorage(raw))(), ['/root/a', '/root/b'])
-  const value = JSON.parse(rebooted.getItem(PREF_KEY))
-  assert.deepEqual(value['/root/a'], {})
-  assert.deepEqual(value['/root/b'], { showHidden: true })
-})
-
-test('boot script clears the opt-out when the eye is turned back on', () => {
-  const Storage = makeStorage()
-  const storage = boot(new Storage(), ['/root/a'])
-  const snapshot = JSON.parse(storage.getItem(PREF_KEY))
-  delete snapshot['/root/a'].showHidden
-  storage.setItem(PREF_KEY, JSON.stringify(snapshot))
-  assert.deepEqual(JSON.parse(storage.getItem(OPT_OUT_KEY)), { '/root/a': true })
-
-  storage.setItem(PREF_KEY, JSON.stringify({ '/root/a': { showHidden: true } }))
-  assert.deepEqual(JSON.parse(storage.getItem(OPT_OUT_KEY)), {})
-  const rebooted = boot(new (makeStorage(Object.fromEntries(storage.map)))(), ['/root/a'])
-  assert.deepEqual(JSON.parse(rebooted.getItem(PREF_KEY))['/root/a'], { showHidden: true })
-})
-
-test('boot script is a no-op without storage or roots', () => {
-  assert.doesNotThrow(() => vm.runInNewContext(BOOT_SCRIPT, { globalThis: {}, __DSH_ENHANCE_WORKSPACE_ROOTS__: ['/root/a'] }))
-  const Storage = makeStorage()
-  const storage = boot(new Storage(), [])
-  assert.equal(storage.getItem(PREF_KEY), null)
-})
 
 test('workspace root normalization matches the files plugin', () => {
   assert.equal(normalizeWorkspaceKey('/root/a/'), '/root/a')
@@ -136,37 +49,44 @@ test('collectWorkspaceRoots combines registry workspaces and live session cwds',
   assert.deepEqual(collectWorkspaceRoots({ get() { throw new Error('service unavailable') } }), [])
 })
 
-test('host apply injects the workspace roots and boot script and registers status', () => {
+test('host apply registers only the auth-gated status route, with no index-inject hook', () => {
   const listeners = new Map()
   const routes = []
   const fake = {
     get(name) {
       if (name === 'workspaceRegistry') return { list: () => [{ path: '/root/project' }] }
-      if (name === 'sessions') return { list: () => [{ header: { cwd: '/root/project' } }] }
+      if (name === 'connection') return { requestRejection: () => undefined }
       return undefined
     },
     on(name, fn) { listeners.set(name, fn) },
     effect(fn) { return fn() },
     webServer: { register(route) { routes.push(route); return () => {} } },
-    logger: { warn() {} },
   }
   applyHost(fake)
+  assert.equal(listeners.size, 0)
   assert.equal(routes.length, 1)
   assert.equal(routes[0].path, STATUS_PATH)
-  const table = []
-  listeners.get('webserver/index-inject')(table)
-  assert.equal(table.length, 2)
-  assert.deepEqual(table[0], { kind: 'global', name: '__DSH_ENHANCE_WORKSPACE_ROOTS__', value: ['/root/project'] })
-  assert.equal(table[1].kind, 'script')
-  assert.equal(table[1].placement, 'head')
-  assert.match(table[1].text, /workspace-search\.v1/)
+  let statusCode
+  let responseBody
+  routes[0].handler({}, {
+    writeHead(status) { statusCode = status },
+    end(body) { responseBody = body },
+  })
+  assert.equal(statusCode, 200)
+  const payload = JSON.parse(responseBody)
+  assert.equal(payload.ok, true)
+  assert.equal(payload.preferenceKey, PREF_KEY)
+  assert.equal(payload.hiddenToggle.slot, 'sidebar.right.tab.files.actions')
+  assert.equal(payload.hiddenToggle.defaultVisible, false)
+  assert.deepEqual(payload.workspaceRoots, ['/root/project'])
 })
 
-test('client registers five renderers and bodies through the official services', () => {
+test('client registers five preview renderers and the files-header toggle', () => {
   const mod = loadClient()
   const dictionaries = []
   const definitions = []
   const registrations = []
+  const slotInjections = []
   const ctx = {
     locale: {
       bind() { return key => key },
@@ -177,7 +97,7 @@ test('client registers five renderers and bodies through the official services',
       register(definition) { definitions.push(definition); return () => {} },
     },
     slots: {
-      inject(name, fn) { assert.equal(name, 'sidebar.right.tab.document'); return fn() },
+      inject(name, fn) { slotInjections.push(name); return fn() },
       register(definition, component) { registrations.push({ definition, component }); return () => {} },
     },
   }
@@ -188,7 +108,9 @@ test('client registers five renderers and bodies through the official services',
   assert.deepEqual(Object.keys(dictionaries[0].dicts).sort(), ['en', 'zh'])
   assert.deepEqual(Object.keys(dictionaries[0].dicts.zh).sort(), Object.keys(dictionaries[0].dicts.en).sort())
   assert.equal(definitions.length, 5)
-  assert.equal(registrations.length, 5)
+  assert.equal(registrations.length, 6)
+  assert.equal(slotInjections.filter(name => name === 'sidebar.right.tab.document').length, 5)
+  assert.equal(slotInjections.filter(name => name === 'sidebar.right.tab.files.actions').length, 1)
   const ids = new Set()
   for (const definition of definitions) {
     assert.equal(ids.has(definition.id), false)
@@ -200,12 +122,33 @@ test('client registers five renderers and bodies through the official services',
     assert.deepEqual(Array.from(definition.binaryExtensions), Array.from(definition.extensions))
     assert.equal(new Set(Array.from(definition.extensions)).size, definition.extensions.length)
   }
-  assert.deepEqual(registrations.map(item => item.definition.key).sort(), Array.from(ids).sort())
-  for (const item of registrations) {
-    assert.equal(item.definition.name, 'sidebar.right.tab.document')
+  const bodyRegistrations = registrations.filter(item => item.definition.name === 'sidebar.right.tab.document')
+  assert.deepEqual(bodyRegistrations.map(item => item.definition.key).sort(), Array.from(ids).sort())
+  for (const item of bodyRegistrations) {
     assert.equal(item.definition.locale, 'dshEnhance')
     assert.equal(typeof item.component, 'function')
   }
+  const toggleRegistrations = registrations.filter(item => item.definition.name === 'sidebar.right.tab.files.actions')
+  assert.equal(toggleRegistrations.length, 1)
+  assert.equal(toggleRegistrations[0].definition.id, 'dsh-enhance.hidden-toggle')
+  assert.equal(toggleRegistrations[0].definition.order, 0)
+  assert.equal(toggleRegistrations[0].definition.locale, 'dshEnhance')
+  assert.equal(typeof toggleRegistrations[0].component, 'function')
+})
+
+test('client hidden-toggle helpers read the files plugin preference', () => {
+  const { __test } = loadClient()
+  const storageWith = value => ({ getItem(key) { return key === __test.preferenceKey ? value : null } })
+  assert.equal(__test.preferenceKey, PREF_KEY)
+  for (const cwd of ['/root/a/', '/', 'C:\\', 'C:/', 'C:/work', '', null]) {
+    assert.equal(__test.workspaceKeyOf(cwd), normalizeWorkspaceKey(cwd))
+  }
+  assert.equal(__test.readShowHidden(storageWith(null), '/root/a'), false)
+  assert.equal(__test.readShowHidden(storageWith(JSON.stringify({ '/root/a': { showHidden: true } })), '/root/a'), true)
+  assert.equal(__test.readShowHidden(storageWith(JSON.stringify({ '/root/a': { showHidden: true } })), '/root/b'), false)
+  assert.equal(__test.readShowHidden(storageWith(JSON.stringify({ '/root/a': { showHidden: false } })), '/root/a'), false)
+  assert.equal(__test.readShowHidden(storageWith('{broken'), '/root/a'), false)
+  assert.equal(__test.readShowHidden(null, '/root/a'), false)
 })
 
 test('client helpers resolve names and media types', () => {

@@ -1,8 +1,8 @@
 {
   "name": "dsh-enhance",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "DSH 增强插件：右侧文件树默认显示隐藏文件；补全音频、视频、字体、AVIF/JFIF/APNG 图片与 ZIP/JAR 归档预览。",
+  "description": "DSH 增强插件：文件栏标题栏隐藏项开关（默认关闭，按工作区记入 localStorage）；补全音频、视频、字体、AVIF/JFIF/APNG 图片与 ZIP/JAR 归档预览。",
   "type": "module",
   "license": "MIT",
   "author": "frankfurtlin",
@@ -55,12 +55,13 @@
       "platform": "web",
       "inject": [
         "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar-files",
         "@deepseek-ai/dsh-client-ui-sidebar-documentpreview"
       ]
     }
   },
   "scripts": {
-    "check": "node --check index.js && node --check lib/workspace-roots.js && node --check lib/boot-script.js && node --check client.js",
+    "check": "node --check index.js && node --check lib/workspace-roots.js && node --check client.js",
     "test": "node --test test/*.test.mjs"
   }
 }

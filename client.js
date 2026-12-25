@@ -1,16 +1,18 @@
 // dsh-enhance — browser half.
 //
-// Adds document-preview renderers on the official `documentPreviews` registry
-// and the keyed `sidebar.right.tab.document` slot:
+// Adds a default-off dotfile switch to the files page header, through the
+// official `sidebar.right.tab.files.actions` slot and the files plugin's own
+// localStorage preference. It also adds document-preview renderers on the
+// official `documentPreviews` registry and the keyed
+// `sidebar.right.tab.document` slot:
 //   - audio  (mp3/wav/flac/ogg/oga/m4a/aac/opus/weba)
 //   - video  (mp4/m4v/webm/ogv/mov)
 //   - image  (avif/jfif/apng, filling the image gaps left by the builtin list)
 //   - font   (ttf/otf/woff/woff2, rendered through the browser's FontFace API)
 //   - zip    (zip/jar central-directory listing)
 //
-// The hidden-files default lives in the Host half's boot script; this bundle
-// only registers previews. No DSH client packages are imported: React is the
-// baseline module and all other interaction is through Cordis services.
+// No DSH client packages are imported: React is the baseline module and all
+// other interaction is through Cordis services and DSH's slot registry.
 window.__ModuleLoader__.load({
   id: 'dsh-enhance',
   factory: function (require) {
@@ -22,6 +24,9 @@ window.__ModuleLoader__.load({
     var STYLE_ID = 'dsh-enhance-style'
     var ZIP_PREVIEW_LIMIT = 500
     var ZIP_PARSE_LIMIT = 5000
+    var SHOW_HIDDEN_KEY = 'dsh.sidebar-files.workspace-search.v1'
+    var FILES_ACTIONS_SLOT = 'sidebar.right.tab.files.actions'
+    var HIDDEN_TOGGLE_ID = 'dsh-enhance.hidden-toggle'
 
     var ZH = {
       'title.audio': '音频',
@@ -29,6 +34,7 @@ window.__ModuleLoader__.load({
       'title.image': '图片',
       'title.font': '字体',
       'title.archive': 'ZIP 归档',
+      'hiddenToggle': '显示隐藏项',
       'media.unsupported': '当前内容不是可播放的二进制文件。',
       'media.failed': '无法播放：浏览器不支持这个文件的编码，或文件已损坏。',
       'media.caption': '{name} · {size}',
@@ -55,6 +61,7 @@ window.__ModuleLoader__.load({
       'title.image': 'Image',
       'title.font': 'Font',
       'title.archive': 'ZIP archive',
+      'hiddenToggle': 'Show hidden entries',
       'media.unsupported': 'This content is not a playable binary file.',
       'media.failed': 'Cannot play this file: the browser does not support its codec or the file is corrupted.',
       'media.caption': '{name} · {size}',
@@ -106,6 +113,36 @@ window.__ModuleLoader__.load({
     }
 
     function identity(key) { return key }
+
+    /**
+     * Normalize a working directory the same way the files plugin's workspaceKey
+     * does, so this header toggle reads and writes the same preference entry the
+     * files plugin and its eye button use.
+     */
+    function workspaceKeyOf(cwd) {
+      var path = String(cwd || '')
+      var trimmed = path.replace(/[/\\]+$/, '')
+      if (trimmed === '') return path.slice(0, 1)
+      if (/^[A-Za-z]:$/.test(trimmed) && path.length > trimmed.length) return path.slice(0, 3)
+      return trimmed
+    }
+
+    /**
+     * Read the files plugin's showHidden preference for one workspace from its
+     * own localStorage key. The built-in default is false; the plugin's eye
+     * button and this header toggle both read/write this same entry.
+     */
+    function readShowHidden(storage, cwd) {
+      if (!storage || typeof storage.getItem !== 'function') return false
+      var raw
+      try { raw = storage.getItem(SHOW_HIDDEN_KEY) } catch (error) { return false }
+      if (typeof raw !== 'string' || raw === '') return false
+      var map
+      try { map = JSON.parse(raw) } catch (error) { return false }
+      if (!map || typeof map !== 'object' || Array.isArray(map)) return false
+      var entry = map[workspaceKeyOf(cwd)]
+      return !!(entry && typeof entry === 'object' && entry.showHidden === true)
+    }
 
     function fileNameOf(address) {
       var raw = String(address || '').split('?')[0].split('#')[0]
@@ -424,7 +461,125 @@ window.__ModuleLoader__.load({
           : null)
     }
 
+    function hiddenToggleIcon(shown) {
+      var eye = h('path', {
+        d: 'M1.6 8S3.95 3.9 8 3.9 14.4 8 14.4 8 12.05 12.1 8 12.1 1.6 8 1.6 8Z',
+        stroke: 'currentColor',
+        strokeWidth: 1.25,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      })
+      var pupil = h('circle', { cx: 8, cy: 8, r: 1.8, fill: 'currentColor' })
+      return h('svg', { width: 16, height: 16, viewBox: '0 0 16 16', fill: 'none', 'aria-hidden': 'true', focusable: 'false' },
+        eye,
+        pupil,
+        shown ? null : h('path', {
+          d: 'M2.6 2.6 13.4 13.4',
+          stroke: 'currentColor',
+          strokeWidth: 1.25,
+          strokeLinecap: 'round',
+        }))
+    }
+
+    /**
+     * The always-visible dotfile switch in the files page header. It is placed
+     * left of the refresh/search icons by CSS order in the header's flex row.
+     * Clicking it must go through the files plugin's own eye button so the
+     * plugin's store updates immediately and persists the preference: the
+     * public API does not expose that store. When the search bar is closed,
+     * this briefly opens it to reach the eye, then closes it again before the
+     * next paint. The observer keeps this switch in sync when the built-in eye
+     * (or another tab) changes the same preference.
+     */
+    function FilesHiddenToggle(props) {
+      var t = props.t || identity
+      var cwd = props.absolutePath || ''
+      var buttonRef = React.useRef(null)
+      var shownState = React.useState(function () {
+        return readShowHidden(typeof window === 'undefined' ? null : window.localStorage, cwd)
+      })
+      var shown = shownState[0]
+      var setShown = shownState[1]
+
+      React.useEffect(function () {
+        var button = buttonRef.current
+        var page = button && button.closest('[data-files-page]')
+        setShown(readShowHidden(window.localStorage, cwd))
+        if (!page || typeof MutationObserver !== 'function') return undefined
+        var observer = new MutationObserver(function (records) {
+          for (var i = 0; i < records.length; i++) {
+            var target = records[i].target
+            if (target && typeof target.hasAttribute === 'function' && target.hasAttribute('data-files-show-hidden')) {
+              setShown(target.getAttribute('aria-pressed') === 'true')
+            }
+          }
+        })
+        observer.observe(page, { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] })
+        function onStorage(event) {
+          if (!event || event.key === null || event.key === SHOW_HIDDEN_KEY) {
+            setShown(readShowHidden(window.localStorage, cwd))
+          }
+        }
+        window.addEventListener('storage', onStorage)
+        return function () {
+          observer.disconnect()
+          window.removeEventListener('storage', onStorage)
+        }
+      }, [cwd])
+
+      function toggle(event) {
+        event.preventDefault()
+        event.stopPropagation()
+        var button = buttonRef.current
+        var page = button && button.closest('[data-files-page]')
+        if (!page) return
+        var eye = page.querySelector('[data-files-show-hidden]')
+        var current = eye
+          ? eye.getAttribute('aria-pressed') === 'true'
+          : readShowHidden(window.localStorage, cwd)
+        var next = !current
+        if (eye) {
+          if ((eye.getAttribute('aria-pressed') === 'true') !== next) eye.click()
+          setShown(next)
+          return
+        }
+        var searchToggle = page.querySelector('[data-files-search-toggle]')
+        if (!searchToggle) return
+        searchToggle.click()
+        Promise.resolve().then(function () {
+          var lateEye = page.querySelector('[data-files-show-hidden]')
+          if (!lateEye) return
+          if ((lateEye.getAttribute('aria-pressed') === 'true') !== next) lateEye.click()
+          var lateToggle = page.querySelector('[data-files-search-toggle]')
+          if (lateToggle) lateToggle.click()
+          setShown(next)
+          if (button && typeof button.focus === 'function') {
+            try { button.focus({ preventScroll: true }) } catch (error) {}
+          }
+        })
+      }
+
+      return h('button', {
+        ref: buttonRef,
+        type: 'button',
+        className: 'dsh-enhance-hidden-toggle',
+        'aria-label': t('hiddenToggle'),
+        'aria-pressed': shown,
+        title: t('hiddenToggle'),
+        'data-enhance-hidden-toggle': '',
+        onClick: toggle,
+      }, hiddenToggleIcon(shown))
+    }
+
     var CSS_TEXT = [
+      '[data-files-page] > div:first-child [data-enhance-hidden-toggle]{order:1}',
+      '[data-files-page] > div:first-child [data-files-reload]{order:2}',
+      '[data-files-page] > div:first-child [data-files-search-toggle]{order:3}',
+      '.dsh-enhance-hidden-toggle{box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:28px;height:28px;margin:0;padding:6px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary,currentColor);cursor:pointer}',
+      '.dsh-enhance-hidden-toggle:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12));color:var(--dsw-alias-label-primary,currentColor)}',
+      '.dsh-enhance-hidden-toggle[aria-pressed="true"]{color:var(--dsw-alias-label-primary,currentColor)}',
+      '.dsh-enhance-hidden-toggle:focus-visible{outline:2px solid currentColor;outline-offset:-2px}',
+      '.dsh-enhance-hidden-toggle svg{display:block;width:16px;height:16px}',
       '.dsh-enhance-panel{box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;width:100%;padding:20px;color:inherit;font:inherit}',
       '.dsh-enhance-panel *{box-sizing:border-box}',
       '.dsh-enhance-audio{width:min(100%,560px);max-width:100%}',
@@ -517,6 +672,16 @@ window.__ModuleLoader__.load({
           })
         }, 'dsh-enhance: ' + renderer.id + ' body')
       })
+      ctx.effect(function () {
+        return ctx.slots.inject(FILES_ACTIONS_SLOT, function () {
+          return ctx.slots.register({
+            name: FILES_ACTIONS_SLOT,
+            id: HIDDEN_TOGGLE_ID,
+            order: 0,
+            locale: NS,
+          }, FilesHiddenToggle)
+        })
+      }, 'dsh-enhance: files header hidden toggle')
     }
 
     return {
@@ -530,6 +695,11 @@ window.__ModuleLoader__.load({
         mediaMime: mediaMime,
         imageMime: imageMime,
         parseZipDirectory: parseZipDirectory,
+        workspaceKeyOf: workspaceKeyOf,
+        readShowHidden: readShowHidden,
+        preferenceKey: SHOW_HIDDEN_KEY,
+        filesActionsSlot: FILES_ACTIONS_SLOT,
+        hiddenToggleId: HIDDEN_TOGGLE_ID,
         renderers: RENDERERS.map(function (renderer) {
           return {
             id: renderer.id,

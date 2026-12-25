@@ -1,20 +1,17 @@
 /**
  * dsh-enhance — Host half.
  *
- * 1. Publishes the known workspace roots and the boot script through the
- *    official `webserver/index-inject` seam, before the Web app boots: the
- *    right-Sidebar file tree then defaults to showing hidden entries without
- *    touching any DSH installation file.
- * 2. Exposes a read-only `/enhance/status` self-check route behind DSH's own
- *    connection gate. The document previews themselves live in `client.js`.
+ * Exposes a read-only `/enhance/status` self-check route behind DSH's own
+ * connection gate. The files-header dotfile switch, the boot-free preference
+ * handling, and the document previews all live in `client.js`; the Host no
+ * longer touches index.html or writes any browser preference.
  */
 import { readFileSync } from 'node:fs'
-import { BOOT_SCRIPT } from './lib/boot-script.js'
 import { collectWorkspaceRoots } from './lib/workspace-roots.js'
 
 export const name = 'dsh-enhance'
 
-/** The boot payload needs the Web server's index injection event. */
+/** The diagnostic route is served through the Web server. */
 export const inject = ['webServer']
 
 export const STATUS_PATH = '/enhance/status'
@@ -58,17 +55,6 @@ function rejectUnprivileged(ctx, req, res) {
  * @param {import('@deepseek-ai/cordis').Context} ctx
  */
 export function apply(ctx) {
-  ctx.on('webserver/index-inject', (table) => {
-    let roots = []
-    try {
-      roots = collectWorkspaceRoots(ctx)
-    } catch (error) {
-      try { ctx.logger?.warn?.(`dsh-enhance: workspace roots unavailable: ${String(error?.message ?? error)}`) } catch {}
-    }
-    table.push({ kind: 'global', name: '__DSH_ENHANCE_WORKSPACE_ROOTS__', value: roots })
-    table.push({ kind: 'script', placement: 'head', text: BOOT_SCRIPT })
-  })
-
   ctx.effect(() => {
     if (typeof ctx.webServer?.register !== 'function') return undefined
     return ctx.webServer.register({
@@ -82,9 +68,13 @@ export function apply(ctx) {
           ok: true,
           plugin: name,
           version: versionOf(),
-          bootScriptBytes: Buffer.byteLength(BOOT_SCRIPT, 'utf8'),
           preferenceKey: 'dsh.sidebar-files.workspace-search.v1',
-          optOutKey: 'dsh.enhance.workspace-search.showHidden.optout.v1',
+          hiddenToggle: {
+            slot: 'sidebar.right.tab.files.actions',
+            id: 'dsh-enhance.hidden-toggle',
+            defaultVisible: false,
+            persistedIn: 'localStorage',
+          },
           workspaceRoots: roots,
         })
       },
