@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Enhance",
+    "description": "Shows dotfiles and dot-directories in the right Sidebar file tree by default, and adds document previews for audio, video, fonts, AVIF/JFIF/APNG images, and ZIP/JAR archives. The tree's eye toggle still saves an explicit off choice; previews render locally and DSH's 32 MiB complete-file cap applies. No tools, no model context, no network requests."
+  }
+}

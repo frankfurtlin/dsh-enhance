@@ -1,0 +1,66 @@
+{
+  "name": "dsh-enhance",
+  "version": "0.1.0",
+  "private": true,
+  "description": "DSH 增强插件：右侧文件树默认显示隐藏文件；补全音频、视频、字体、AVIF/JFIF/APNG 图片与 ZIP/JAR 归档预览。",
+  "type": "module",
+  "license": "MIT",
+  "author": "frankfurtlin",
+  "homepage": "https://github.com/frankfurtlin/dsh-enhance#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/frankfurtlin/dsh-enhance.git"
+  },
+  "bugs": {
+    "url": "https://github.com/frankfurtlin/dsh-enhance/issues"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "previews",
+    "dotfiles"
+  ],
+  "main": "index.js",
+  "exports": {
+    ".": {
+      "default": "./index.js"
+    },
+    "./client": {
+      "default": "./client.js"
+    },
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "README.zh-CN.md",
+    "LICENSE",
+    "SECURITY.md",
+    "docs",
+    "test"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-sidebar-documentpreview"
+      ]
+    }
+  },
+  "scripts": {
+    "check": "node --check index.js && node --check lib/workspace-roots.js && node --check lib/boot-script.js && node --check client.js",
+    "test": "node --test test/*.test.mjs"
+  }
+}

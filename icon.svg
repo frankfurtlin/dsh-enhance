@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36" viewBox="0 0 36 36" fill="none">
+  <defs>
+    <linearGradient id="dshEnhanceFolder" x1="5" y1="7" x2="31" y2="30" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4C8DFF"/>
+      <stop offset="1" stop-color="#2459D8"/>
+    </linearGradient>
+  </defs>
+  <path d="M4.5 10.5c0-1.657 1.343-3 3-3h6.2l2.2 2.6h12.6c1.657 0 3 1.343 3 3v12.4c0 1.657-1.343 3-3 3H7.5c-1.657 0-3-1.343-3-3V10.5Z" fill="url(#dshEnhanceFolder)"/>
+  <circle cx="14.6" cy="18.2" r="4.7" fill="#FFFFFF" fill-opacity=".94"/>
+  <circle cx="14.6" cy="18.2" r="2.05" fill="#2459D8"/>
+  <path d="M22.3 15.5v5.2l4.4-2.6-4.4-2.6Z" fill="#FFFFFF" fill-opacity=".94"/>
+  <circle cx="28.6" cy="9.7" r="2.1" fill="#FFB84D"/>
+</svg>
